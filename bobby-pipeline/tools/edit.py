@@ -16,14 +16,15 @@ SL = sorted(cfg.get('SL', []))
 # pieces in talk time: (start, end, slowed?)
 pieces, t = [], 0.0
 for a, b in SL:
-    if a > t: pieces.append((t, a, False))
-    pieces.append((a, b, True)); t = b
-if t < TD: pieces.append((t, TD, False))
+    if a > t: pieces.append((t, a, 1.0))
+    m = (a + b) / 2
+    pieces.append((a, m, 0.6)); pieces.append((m, b, 0.4167)); t = b
+if t < TD: pieces.append((t, TD, 1.0))
 
 def out(x):
     o = 0.0
     for a, b, s in pieces:
-        r = K * (SLF if s else 1)
+        r = K * s
         if x >= b: o += (b - a) / r
         else: o += max(0, x - a) / r; break
     return o
@@ -44,18 +45,20 @@ n = len(pieces)
 fc.append(f"[0:v]split={n}" + ''.join(f'[vi{i}]' for i in range(n)))
 fc.append(f"[0:a]asplit={n}" + ''.join(f'[ai{i}]' for i in range(n)))
 for i, (a, b, s) in enumerate(pieces):
-    r = K * (SLF if s else 1)
+    r = K * s
     fc.append(f"[vi{i}]trim={a:.3f}:{b:.3f},setpts=(PTS-STARTPTS)/{r}[v{i}]")
-    tape = f",asetrate={int(48000*SLF)},aresample=48000" if s else ""
+    tape = f",asetrate={int(48000*s)},aresample=48000" if s != 1.0 else ""
     fc.append(f"[ai{i}]atrim={a:.3f}:{b:.3f},asetpts=PTS-STARTPTS,"
               f"rubberband=tempo={K}:pitch={P}:formant=preserved:pitchq=quality:transients=smooth:window=standard{tape}[a{i}]")
 fc.append(''.join(f'[v{i}][a{i}]' for i in range(n)) + f"concat=n={n}:v=1:a=1[vc][vo_a]")
 last = 'vc'
-flashes = [out(x) for x in cfg.get('flash', [])] + [out(a) for a, b in SL]
+flashes = [out(x) for x in cfg.get('flash', [])] + [out(b) for a, b in SL if out(b) < DO - 0.3]
 for j, ft in enumerate(sorted(flashes)):
-    fc.append(f"color=c=white:s=1080x1920:r=30:d=0.34,format=rgba,fade=t=out:st=0.18:d=0.16:alpha=1,setpts=PTS+{ft:.3f}/TB[f{j}]")
+    fc.append(f"color=c=white:s=1080x1920:r=30:d=0.44,format=rgba,fade=t=out:st=0.26:d=0.18:alpha=1,setpts=PTS+{ft:.3f}/TB[f{j}]")
     fc.append(f"[{last}][f{j}]overlay=0:0:eof_action=pass[fl{j}]"); last = f'fl{j}'
-fc.append(f"[{last}][3:v]overlay=0:0[tp]"); last = 'tp'
+tu = cfg.get('top_until')
+en = f":enable='lt(t,{out(tu):.3f})'" if tu is not None else ""
+fc.append(f"[{last}][3:v]overlay=0:0{en}[tp]"); last = 'tp'
 for i, (txt, a, b) in enumerate(cfg['caps']):
     fc.append(f"[{last}][{4+i}:v]overlay=0:0:enable='between(t,{out(a):.3f},{out(b)-0.001:.3f})'[c{i}]"); last = f'c{i}'
 fc.append(f"[{last}]format=yuv420p[vout]")
